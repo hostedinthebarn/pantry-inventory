@@ -618,6 +618,19 @@ class PantryInventoryPanel extends HaPanelBase {
     `;
   }
 
+  // A blank default_store means "All", as on the card.
+  _storeOf(p) {
+    return p.default_store || "All";
+  }
+
+  // The product's current store is always offered, even when it is blank or has
+  // since left the config. Otherwise the select falls back to its first option
+  // and saving another field quietly moves the product to a different list.
+  _editStores(p) {
+    const now = this._storeOf(p);
+    return this._stores.includes(now) ? this._stores : [now, ...this._stores];
+  }
+
   _openEdit(p) {
     this._restock = null;
     this._editPolicy = p.policy;
@@ -669,8 +682,8 @@ class PantryInventoryPanel extends HaPanelBase {
              .value=${p.purchase_quantity} />
       <label>Which list?</label>
       <select id="es-${id}">
-        ${this._stores.map(
-          (x) => html`<option ?selected=${x === p.default_store}>${x}</option>`
+        ${this._editStores(p).map(
+          (x) => html`<option value=${x} ?selected=${x === this._storeOf(p)}>${x}</option>`
         )}
       </select>
       <div class="btns">
@@ -696,7 +709,7 @@ class PantryInventoryPanel extends HaPanelBase {
     set("name", name, p.name);
     set("unit_noun", g("eu").value.trim() || "unit", p.unit_noun);
     set("department", g("ed").value, p.department || "");
-    set("default_store", g("es").value, p.default_store);
+    set("default_store", g("es").value, this._storeOf(p));
     set("policy", policy, p.policy);
     if (policy === "par") {
       const n = parseInt(g("epu").value, 10);
