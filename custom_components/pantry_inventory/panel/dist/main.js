@@ -90,6 +90,7 @@ class PantryInventoryPanel extends HaPanelBase {
     _restock: { state: true },
     _fold: { state: true },
     _policy: { state: true },
+    _edit: { state: true },
   };
 
   constructor() {
@@ -106,6 +107,8 @@ class PantryInventoryPanel extends HaPanelBase {
     this._selfTest = "running";
     this._muted = false;
     this._restock = null;
+    this._edit = null;     // product_id whose edit form is open
+    this._editPolicy = "rate"; // policy chosen in the open edit form
     this._fold = {};   // provisional_id -> target product_id, '' = create new
     this._policy = {}; // provisional_id -> "rate" | "par", chosen while naming
     this._recent = new Map();      // code -> last accepted ts
@@ -553,8 +556,10 @@ class PantryInventoryPanel extends HaPanelBase {
           <button class="sec sm" @click=${() => (this._restock = p.product_id)}>
             Restock
           </button>
+          <button class="sec sm" @click=${() => this._openEdit(p)}>Edit</button>
         </div>
         ${this._restock === p.product_id ? this._renderRestock(p) : ""}
+        ${this._edit === p.product_id ? this._renderEdit(p) : ""}
       </div>
     `;
   }
@@ -605,10 +610,131 @@ class PantryInventoryPanel extends HaPanelBase {
           <button class="sec sm" @click=${() => (this._restock = p.product_id)}>
             Restock
           </button>
+          <button class="sec sm" @click=${() => this._openEdit(p)}>Edit</button>
         </div>
         ${this._restock === p.product_id ? this._renderRestock(p) : ""}
+        ${this._edit === p.product_id ? this._renderEdit(p) : ""}
       </div>
     `;
+  }
+
+  // A blank default_store means "All", as on the card.
+  _storeOf(p) {
+    return p.default_store || "All";
+  }
+
+  // The product's current store is always offered, even when it is blank or has
+  // since left the config. Otherwise the select falls back to its first option
+  // and saving another field quietly moves the product to a different list.
+  _editStores(p) {
+    const now = this._storeOf(p);
+    return this._stores.includes(now) ? this._stores : [now, ...this._stores];
+  }
+
+  _openEdit(p) {
+    this._restock = null;
+    this._editPolicy = p.policy;
+    this._edit = this._edit === p.product_id ? null : p.product_id;
+  }
+
+  // Edits the reorder policy of an existing product (#0343). Status and the
+  // initial rate estimate are deliberately NOT here: archiving is the gateway to
+  // delete_product, and the estimate only seeds a rate nobody should hand-edit.
+  // Both stay service-only.
+  _renderEdit(p) {
+    const id = p.product_id;
+    const par = this._editPolicy === "par";
+    return html`
+      <div class="stepnote">
+        <strong>Edit ${p.name}</strong><br />
+        To change the stock count use Correct count or Restock.
+      </div>
+      <label>Name</label>
+      <input id="en-${id}" .value=${p.name} />
+      <label>What is one of them called?</label>
+      <input id="eu-${id}" .value=${p.unit_noun} />
+      <label>Where is it in the shop?</label>
+      <select id="ed-${id}">
+        <option value="" ?selected=${!p.department}>Not sure yet</option>
+        ${DEPARTMENTS.map(
+          ([slug, label]) =>
+            html`<option value=${slug} ?selected=${p.department === slug}>${label}</option>`
+        )}
+      </select>
+      <label>When should this go on the list?</label>
+      <select id="ep-${id}" @change=${(e) => (this._editPolicy = e.target.value)}>
+        <option value="rate" ?selected=${!par}>When it is about to run out</option>
+        <option value="par" ?selected=${par}>When fewer than N are left</option>
+      </select>
+      ${par
+        ? html`
+            <label>Reorder when fewer than this many are left</label>
+            <input id="epu-${id}" type="number" inputmode="numeric" min="1"
+                   .value=${p.threshold_units} />
+          `
+        : html`
+            <label>Reorder when this many days of supply are left</label>
+            <input id="et-${id}" type="number" inputmode="numeric" min="1"
+                   .value=${p.threshold_days} />
+          `}
+      <label>How many go in the trolley each time you buy it</label>
+      <input id="eq-${id}" type="number" inputmode="numeric" min="1"
+             .value=${p.purchase_quantity} />
+      <label>Which list?</label>
+      <select id="es-${id}">
+        ${this._editStores(p).map(
+          (x) => html`<option value=${x} ?selected=${x === this._storeOf(p)}>${x}</option>`
+        )}
+      </select>
+      <div class="btns">
+        <button @click=${() => this._saveEdit(p)}>Save</button>
+        <button class="sec" @click=${() => (this._edit = null)}>Cancel</button>
+      </div>
+    `;
+  }
+
+  // Sends only what changed. The backend re-stamps the shopping list and
+  // re-evaluates on every save, and push_armed already stops a second push, but
+  // a no-op save should not make the round trip at all. Only the ACTIVE
+  // policy's threshold is sent: the other stays on the record untouched, so
+  // switching policy and back loses neither (ADR 0021).
+  async _saveEdit(p) {
+    const id = p.product_id;
+    const g = (k) => this.renderRoot.querySelector(`#${k}-${id}`);
+    const name = g("en").value.trim();
+    if (!name) return this._feedback("bad", "Needs a name");
+    const policy = g("ep").value;
+    const patch = {};
+    const set = (k, v, was) => { if (v !== was) patch[k] = v; };
+    set("name", name, p.name);
+    set("unit_noun", g("eu").value.trim() || "unit", p.unit_noun);
+    set("department", g("ed").value, p.department || "");
+    set("default_store", g("es").value, this._storeOf(p));
+    set("policy", policy, p.policy);
+    if (policy === "par") {
+      const n = parseInt(g("epu").value, 10);
+      if (!(n >= 1)) return this._feedback("bad", "Keep at least 1");
+      set("threshold_units", n, p.threshold_units);
+    } else {
+      const n = parseInt(g("et").value, 10);
+      if (!(n >= 1)) return this._feedback("bad", "Days must be at least 1");
+      set("threshold_days", n, p.threshold_days);
+    }
+    const q = parseInt(g("eq").value, 10);
+    if (!(q >= 1)) return this._feedback("bad", "Buy at least 1");
+    set("purchase_quantity", q, p.purchase_quantity);
+    if (!Object.keys(patch).length) {
+      this._edit = null;
+      return this._feedback("good", "No changes");
+    }
+    try {
+      await this._ws("save_product", { product_id: id, ...patch });
+      this._edit = null;
+      this._feedback("good", "Saved");
+      await this._load();
+    } catch (err) {
+      this._feedback("bad", err.message || "Refused");
+    }
   }
 
   // Two steps, deliberately. Step 1 is the ONLY moment compliance can be

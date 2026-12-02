@@ -1,7 +1,7 @@
 """Constants for Pantry Inventory."""
 
 DOMAIN = "pantry_inventory"
-VERSION = "0.2.0"   # purchase_quantity: buy in fixed multiples
+VERSION = "0.3.0"   # edit form on the product cards
 
 STORAGE_KEY = f"{DOMAIN}.storage"
 STORAGE_VERSION_MAJOR = 1

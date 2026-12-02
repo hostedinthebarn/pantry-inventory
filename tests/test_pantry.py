@@ -781,6 +781,22 @@ async def test_coordinator():
     await m.async_save_product({"product_id": "jam", "policy": "par"})
     chk("switching back keeps threshold_days", st.products["jam"].threshold_days, 10)
 
+    # The panel's edit form (#0343) saves through this same call. Raising the
+    # par over the count pushes once, on the spot; saving the same values again
+    # (a no-op save) must neither push again nor re-arm.
+    on_hand = m.state_for("jam")["on_hand"]
+    st.products["jam"].push_armed = True
+    adds_before = len([c for c in CALLS if c[1] == "add_item"])
+    await m.async_save_product({"product_id": "jam", "threshold_units": on_hand + 1})
+    chk("edit: par raised over the count pushes on save",
+        len([c for c in CALLS if c[1] == "add_item"]), adds_before + 1)
+    chk("  and disarms", st.products["jam"].push_armed, False)
+    await m.async_save_product({"product_id": "jam", "threshold_units": on_hand + 1})
+    chk("edit: a no-op save does not push again",
+        len([c for c in CALLS if c[1] == "add_item"]), adds_before + 1)
+    chk("  and does not re-arm", st.products["jam"].push_armed, False)
+    await m.async_save_product({"product_id": "jam", "threshold_units": 2})
+
     # a seeded FIRST scan is what makes a par product work with no setup at all
     JAM2 = mk("0005550000002")
     r3 = await m.async_scan(JAM2, "use_up")
