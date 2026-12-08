@@ -1,8 +1,9 @@
 """Real Home Assistant core, in-process (pytest-homeassistant-custom-component)."""
 from pathlib import Path
 
-import custom_components
 import pytest
+
+import custom_components
 
 # The harness ships its own `custom_components` package (testing_config), which is
 # imported first and shadows ours, so add this repo's folder to its search path.

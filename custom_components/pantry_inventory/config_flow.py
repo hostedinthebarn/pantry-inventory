@@ -12,13 +12,18 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
-from .const import (CONF_SHOPPING_LIST, CONF_STORES, DOMAIN, PANEL_TITLE,
-                    SHOPPING_LIST_DOMAIN, STORE_OPTIONS)
+from .const import (
+    CONF_SHOPPING_LIST,
+    CONF_STORES,
+    DOMAIN,
+    PANEL_TITLE,
+    SHOPPING_LIST_DOMAIN,
+    STORE_OPTIONS,
+)
 
 
 def list_choices(hass: HomeAssistant) -> list[str]:
