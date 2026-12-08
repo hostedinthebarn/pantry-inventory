@@ -17,7 +17,8 @@ list is down), so a backend only has to raise when something goes wrong.
 
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from .const import SHOPPING_LIST_DOMAIN, SOURCE_TAG
 

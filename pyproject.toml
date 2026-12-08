@@ -5,7 +5,11 @@ requires-python = ">=3.14.2,<3.15"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest-homeassistant-custom-component", "home-assistant-frontend"]
+dev = [
+    "pytest-homeassistant-custom-component",
+    "home-assistant-frontend",
+    "ruff>=0.17.6",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -62,7 +62,7 @@ class ProductRecord:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ProductRecord":
+    def from_dict(cls, data: dict[str, Any]) -> ProductRecord:
         p = _prune(cls, dict(data))
         p.setdefault("unit_noun", "unit")
         p.setdefault("initial_rate_estimate", 0.0)
@@ -97,7 +97,7 @@ class BarcodeRecord:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "BarcodeRecord":
+    def from_dict(cls, data: dict[str, Any]) -> BarcodeRecord:
         p = _prune(cls, dict(data))
         p.setdefault("units", 1)
         p.setdefault("remembered_name", "")
@@ -122,7 +122,7 @@ class StockEventRecord:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "StockEventRecord":
+    def from_dict(cls, data: dict[str, Any]) -> StockEventRecord:
         p = _prune(cls, dict(data))
         p.setdefault("units_delta", 0)
         p.setdefault("units_absolute", 0)
