@@ -8,12 +8,8 @@ during the bugs_and_features build; do not rediscover it.
 
 from __future__ import annotations
 
-from typing import Any
-
 import voluptuous as vol
-
 from homeassistant.components import websocket_api
-from homeassistant.components.websocket_api import connection
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 

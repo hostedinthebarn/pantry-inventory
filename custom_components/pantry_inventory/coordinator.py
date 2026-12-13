@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
-from .ulid import new_ulid
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -14,6 +13,8 @@ from homeassistant.util import dt as dt_util
 from . import derive, gtin
 from .const import (
     CHECKPOINT_EVENTS,
+    CONF_SHOPPING_LIST,
+    CONF_STORES,
     DEPARTMENT_SLUGS,
     EVENT_ADJUST,
     EVENT_STOCK_IN,
@@ -25,16 +26,14 @@ from .const import (
     PRODUCT_ARCHIVED,
     PRODUCT_PROVISIONAL,
     SEED_UNITS,
-    CONF_SHOPPING_LIST,
-    CONF_STORES,
     SHOPPING_LIST_DOMAIN,
     SOURCE_SEED,
-    SOURCE_TAG,
     STORE_OPTIONS,
 )
 from .models import BarcodeRecord, ProductRecord, StockEventRecord
-from .storage import PantryStore
 from .shopping_list import QuickShoppingListBackend, TodoListBackend
+from .storage import PantryStore
+from .ulid import new_ulid
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -437,7 +436,7 @@ class PantryManager:
             p.purchase_quantity = int(incoming_qty)
         if incoming_dept is not None:
             p.department = incoming_dept
-        if "status" in data and data["status"]:
+        if data.get("status"):
             p.status = data["status"]
         elif p.status == PRODUCT_PROVISIONAL and data.get("name"):
             # Naming it is what makes it real - no separate "activate" step.

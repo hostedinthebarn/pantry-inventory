@@ -16,10 +16,12 @@ import asyncio
 import sys
 import types
 from pathlib import Path
+from typing import ClassVar
 
 # Import the package from this repo's custom_components, wherever the suite is run from.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"))
 from datetime import datetime, timedelta
+
 
 # --------------------------------------------------------------------------
 # stubs
@@ -149,13 +151,12 @@ _comps.frontend = _mod("homeassistant.components.frontend",
                        async_remove_panel=lambda *a, **k: None)
 
 # --------------------------------------------------------------------------
-from pantry_inventory import const, derive, gtin               # noqa: E402
-from pantry_inventory.coordinator import PantryError, PantryManager  # noqa: E402
-from pantry_inventory.models import (BarcodeRecord, ProductRecord,   # noqa: E402
-                                     StockEventRecord)
-from pantry_inventory.storage import PantryStore                # noqa: E402
-from pantry_inventory.ulid import new_ulid                      # noqa: E402
-import pantry_inventory as pi                                   # noqa: E402
+import pantry_inventory as pi
+from pantry_inventory import const, derive, gtin
+from pantry_inventory.coordinator import PantryError, PantryManager
+from pantry_inventory.models import BarcodeRecord, ProductRecord, StockEventRecord
+from pantry_inventory.storage import PantryStore
+from pantry_inventory.ulid import new_ulid
 
 OK = FAIL = 0
 
@@ -170,7 +171,6 @@ def chk(label, got, want):
 
 
 def expect_refusal(label, coro):
-    global OK, FAIL
     try:
         asyncio.get_event_loop()
     except RuntimeError:
@@ -339,7 +339,8 @@ def _test_vocabulary_mirror():
     Skipped, not failed, when the sibling component is not on disk - the suite
     must still run from a bare checkout of pantry_inventory alone.
     """
-    import os, re
+    import os
+    import re
     here = os.path.dirname(os.path.abspath(__file__))
     sibling = os.path.join(here, "quick_shopping_list", "const.py")
     if not os.path.exists(sibling):
@@ -348,8 +349,9 @@ def _test_vocabulary_mirror():
     if not os.path.exists(sibling):
         print("  SKIP vocabulary mirror - quick_shopping_list/const.py not found")
         return
-    body = open(sibling).read()
-    block = re.search(r"DEPARTMENTS[^=]*=\s*\((.*?)\n\)", body, re.S)
+    with open(sibling) as f:
+        body = f.read()
+    block = re.search(r"DEPARTMENTS[^=]*=\s*\((.*?)\n\)", body, re.DOTALL)
     chk("sibling DEPARTMENTS found", block is not None, True)
     if block is None:
         return
@@ -481,7 +483,7 @@ async def test_coordinator():
     chk("retry then succeeds", st.products["premier"].push_armed, False)
 
     # catalogue
-    prov = [p for p in st.products.values() if p.status == "provisional"][0]
+    prov = next(p for p in st.products.values() if p.status == "provisional")
     await m.async_save_product({"product_id": prov.product_id, "name": "Sparkling Water",
                                "unit_noun": "can", "threshold_days": 14,
                                "default_store": "Costco"})
@@ -719,7 +721,7 @@ async def test_coordinator():
     try:
         await m.async_save_product({"product_id": "jam", "name": "Mirabelle Jam"})
         chk("a failing list does NOT fail the save", True, True)
-    except Exception:
+    except Exception:  # noqa: BLE001 - any error here is the failure this check reports
         chk("a failing list does NOT fail the save", False, True)
     FAIL_UPDATE.clear()
     chk("  and the Product still took the new name",
@@ -737,7 +739,7 @@ async def test_coordinator():
     await m.async_set_count("corr", 0)          # below par -> pushes
     chk("setup: on the list", len([c for c in CALLS if c[1] == "add_item"]), 1)
     chk("  and disarmed", st.products["corr"].push_armed, False)
-    listed = [it for it in LIST if it["product_id"] == "corr"][0]
+    listed = next(it for it in LIST if it["product_id"] == "corr")
 
     CALLS.clear()
     await m.async_set_count("corr", 4)          # a CORRECTION, nothing bought
@@ -829,7 +831,7 @@ class _H2:
 
 class _E:
     runtime_data = None
-    options: dict = {}
+    options: ClassVar[dict] = {}
     entry_id = "e1"
     def async_on_unload(self, f): pass
     def add_update_listener(self, f): return lambda: None
@@ -959,7 +961,7 @@ def _todo_manager(hass):
 
 
 async def test_todo_list_backend():
-    from pantry_inventory.shopping_list import TodoListBackend, QuickShoppingListBackend
+    from pantry_inventory.shopping_list import TodoListBackend
     hass = _TodoHass()
     m, st = _todo_manager(hass)
     chk("a todo.* option picks the to-do backend", type(m.list_backend), TodoListBackend)
@@ -999,7 +1001,7 @@ async def test_todo_list_backend():
     await m2.async_save_product({"product_id": "jam", "name": "Jam", "policy": "par",
                                  "threshold_units": 1})
     await m2.async_set_count("jam", 0)
-    add = [c for c in hass2.calls if c[1] == "add_item"][0][2]
+    add = next(c for c in hass2.calls if c[1] == "add_item")[2]
     chk("no description is sent to a list without them", "description" in add, False)
     chk("  the link is still kept", st2.list_links, {"jam": "u0"})
 
