@@ -22,6 +22,24 @@ jobs:
           uv sync --python 3.14 --locked
           .venv/bin/python -m pytest
 
+  uv-audit:
+    name: uv audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # uv is pinned because `uv audit` is still experimental. Only its exit code is used.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { version: 0.13.5 }
+      # Reads uv.lock and installs nothing. An advisory with no fix yet goes here as --ignore-until-fixed, so it can't
+      # block every PR, and it fails again by itself once a fix is out.
+      - name: Audit the lockfile
+        run: |
+          uv audit --frozen \
+            --ignore-until-fixed PYSEC-2026-4403 \
+            --ignore-until-fixed PYSEC-2026-4405 \
+            --ignore-until-fixed PYSEC-2026-4406   # orjson 3.11.9, by way of Home Assistant; test environment only
+
   hassfest:
     runs-on: ubuntu-latest
     steps:
