@@ -22,7 +22,15 @@ EVENT_STOCK_IN = "stock_in"      # delta, +N
 EVENT_USE_UP = "use_up"          # delta, -N
 EVENT_ADJUST = "adjust"          # absolute, mid-cycle correction
 EVENT_RECONCILE = "reconcile"    # absolute, closes a compliance period
-EVENT_TYPES = [EVENT_STOCK_IN, EVENT_USE_UP, EVENT_ADJUST, EVENT_RECONCILE]
+EVENT_VOID = "void"              # strikes one earlier stock_in/use_up (HA-16)
+EVENT_TYPES = [EVENT_STOCK_IN, EVENT_USE_UP, EVENT_ADJUST, EVENT_RECONCILE,
+               EVENT_VOID]
+
+# How long after a scan it may be voided. A void is an Undo for a mis-scan, not
+# a way to edit history: the panel offers it for a few seconds, and the server
+# allows a little longer so a slow tap still lands. Anything later is a count
+# correction (HA-16, Gary 2026-12-03: "a few seconds after each scan").
+VOID_WINDOW_SECONDS = 60
 # Set-absolute events are checkpoints: on_hand derives forward from the most
 # recent one. They store the OBSERVED count, never a computed delta.
 CHECKPOINT_EVENTS = {EVENT_ADJUST, EVENT_RECONCILE}

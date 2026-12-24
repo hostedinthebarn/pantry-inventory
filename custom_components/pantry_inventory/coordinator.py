@@ -20,6 +20,7 @@ from .const import (
     EVENT_STOCK_IN,
     EVENT_TYPES,
     EVENT_USE_UP,
+    EVENT_VOID,
     POLICIES,
     POLICY_PAR,
     PRODUCT_ACTIVE,
@@ -29,6 +30,7 @@ from .const import (
     SHOPPING_LIST_DOMAIN,
     SOURCE_SEED,
     STORE_OPTIONS,
+    VOID_WINDOW_SECONDS,
 )
 from .models import BarcodeRecord, ProductRecord, StockEventRecord
 from .shopping_list import QuickShoppingListBackend, TodoListBackend
@@ -220,15 +222,18 @@ class PantryManager:
         # code counts was on the shelf. That gives one invariant worth holding -
         # a first use_up always lands on-hand at exactly 0, never negative,
         # whether the code is a bottle or a case.
+        seed_id = ""
         if direction == EVENT_USE_UP and not self.store.events_for(bc.product_id):
-            await self._append_event(
+            seed_id = await self._append_event(
                 bc.product_id, EVENT_ADJUST,
                 absolute=max(SEED_UNITS, bc.units), source=SOURCE_SEED,
                 raw_code=raw)
 
-        await self._append_event(bc.product_id, direction, delta=bc.units,
-                                 source=source, raw_code=raw)
+        event_id = await self._append_event(
+            bc.product_id, direction, delta=bc.units, source=source, raw_code=raw)
         return {
+            "event_id": event_id,
+            "seed_event_id": seed_id,
             "product_id": bc.product_id,
             "units": bc.units,
             "provisional":
@@ -253,17 +258,63 @@ class PantryManager:
                                  absolute=int(units), source=source)
         return self.state_for(product_id)
 
+    async def async_void_event(self, event_id: str,
+                                source: str = "panel") -> dict[str, Any]:
+        """Strike one recent scan out of on-hand, the rate and compliance.
+
+        This is the panel's Undo (HA-16). It APPENDS a `void` event naming the
+        scan; nothing is deleted, so the log stays append-only. The old Undo
+        wrote a compensating opposite scan, and that counted as consumption
+        twice over: a mis-scanned multipack inflated the rate for 21 days even
+        after the count was put right.
+
+        Only a `stock_in` or `use_up`, only once, and only within
+        VOID_WINDOW_SECONDS: later mistakes are a count correction.
+        """
+        target = next((e for e in self.store.events if e.event_id == event_id), None)
+        if target is None:
+            raise PantryError(f"unknown event {event_id!r}")
+        if target.event_type not in (EVENT_STOCK_IN, EVENT_USE_UP):
+            raise PantryError(f"a {target.event_type} event cannot be voided")
+        if any(e.event_type == EVENT_VOID and e.voids_event_id == event_id
+               for e in self.store.events):
+            raise PantryError("that scan was already undone")
+        age = (dt_util.now() - datetime.fromisoformat(target.timestamp)).total_seconds()
+        if age > VOID_WINDOW_SECONDS:
+            raise PantryError(
+                "too late to undo that scan - correct the count instead")
+
+        # A first-ever use_up wrote a seed checkpoint just before itself. Strike
+        # that too, or on-hand is left at the seed value for a scan that never
+        # happened. Only when the seed is the product's event immediately
+        # before the target, so a real count is never touched.
+        pid = target.product_id
+        live = derive.in_order(derive.effective(self.store.events_for(pid)))
+        idx = next((i for i, e in enumerate(live) if e.event_id == event_id), -1)
+        if idx > 0 and live[idx - 1].source == SOURCE_SEED and idx - 1 == 0:
+            await self._append_event(pid, EVENT_VOID, source=source,
+                                     voids=live[idx - 1].event_id, quiet=True)
+        await self._append_event(pid, EVENT_VOID, source=source, voids=event_id)
+        return self.state_for(pid)
+
     async def _append_event(self, product_id: str, event_type: str, delta: int = 0,
                             absolute: int = 0, source: str = "panel",
-                            raw_code: str = "") -> None:
+                            raw_code: str = "", voids: str = "",
+                            quiet: bool = False) -> str:
         if event_type not in EVENT_TYPES:
             raise PantryError(f"unknown event type {event_type!r}")
         before = derive.on_hand(self.store.events_for(product_id))
+        event_id = new_ulid()
         self.store.events.append(StockEventRecord(
-            event_id=new_ulid(), product_id=product_id, event_type=event_type,
+            event_id=event_id, product_id=product_id, event_type=event_type,
             timestamp=dt_util.now().isoformat(),
             units_delta=int(delta), units_absolute=int(absolute),
-            source=source, raw_code=raw_code))
+            source=source, raw_code=raw_code, voids_event_id=voids))
+        if quiet:
+            # Half of a two-event void: the second event does the re-arming,
+            # state write and evaluation, once, on the settled log.
+            await self.store.async_save()
+            return event_id
         after = derive.on_hand(self.store.events_for(product_id))
         await self.store.async_save()
 
@@ -305,6 +356,7 @@ class PantryManager:
         # daily tick still catches anything genuinely below threshold afterwards.
         if after <= before:
             await self.async_evaluate(product_id)
+        return event_id
 
     def _write_state(self, product_id: str) -> None:
         """Write ONLY the affected product entity, never a global refresh."""

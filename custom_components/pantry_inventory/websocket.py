@@ -58,6 +58,18 @@ async def ws_scan(hass, conn, msg):
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/void_event",
+    vol.Required("event_id"): str,
+    vol.Optional("source"): str,
+})
+@websocket_api.async_response
+@_refusable("void_event_failed")
+async def ws_void_event(hass, conn, msg):
+    conn.send_result(msg["id"], await _manager(hass).async_void_event(
+        msg["event_id"], msg.get("source", "panel")))
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/set_count",
     vol.Required("product_id"): str,
     vol.Required("units"): vol.Coerce(int),
@@ -158,6 +170,7 @@ def ws_dashboard(hass, conn, msg):
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_scan)
     websocket_api.async_register_command(hass, ws_set_count)
+    websocket_api.async_register_command(hass, ws_void_event)
     websocket_api.async_register_command(hass, ws_save_product)
     websocket_api.async_register_command(hass, ws_attach_barcode)
     websocket_api.async_register_command(hass, ws_discard_provisional)

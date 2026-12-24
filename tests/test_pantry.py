@@ -898,19 +898,161 @@ async def test_purchase_quantity():
         st.products["bran"].purchase_quantity, 3)
 
 
+# --------------------------------------------------------------------------
+# HA-16: a void strikes a mistaken scan from on-hand, the rate and compliance
+# --------------------------------------------------------------------------
+def vd(n, target, days_ago=0):
+    return StockEventRecord(
+        event_id=f"v{n:04d}", product_id="p", event_type="void",
+        timestamp=(NOW - timedelta(days=days_ago)).isoformat(),
+        voids_event_id=target)
+
+
+def test_void_derive():
+    prod = ProductRecord(product_id="p", name="Gum")
+    # The 2026-09-14 gum, replayed: real use is one pack in a few days, and a
+    # multipack code scanned in Use Up mode at setup was followed by an adjust
+    # back to the real count. Without the void the rate reads the 8.
+    real = [ev(i, "use_up", delta=1, days_ago=10 - 2 * i) for i in range(5)]
+    mistake = ev(50, "use_up", delta=8, days_ago=10)
+    fix = ev(51, "adjust", absolute=5, days_ago=10)
+    base = [ev(0, "adjust", absolute=5, days_ago=11), mistake, fix] + real
+    r_bad = derive.rate(base, prod, NOW)
+    chk("a mis-scan inflates the rate (the bug)", r_bad["rate"] > 1.0, True)
+    r_ok = derive.rate(base + [vd(1, "e0050")], prod, NOW)
+    chk("voiding it brings the rate back to the real use",
+        round(r_ok["rate"] * r_ok["rate_window_days"]), 5)
+    chk("  and the sample size drops the void and the struck scan",
+        r_ok["rate_sample_size"], 5)
+    chk("  measured, not a fallback", r_ok["rate_source"], "measured")
+
+    # the old Undo: an opposite scan. It counted as consumption either way.
+    old_undo = base + [ev(60, "stock_in", delta=8, days_ago=10)]
+    chk("(old behaviour) a compensating scan leaves the rate inflated",
+        derive.rate(old_undo, prod, NOW)["rate"] > 1.0, True)
+
+    # on-hand: a void is NOT a checkpoint and not a delta
+    log = [ev(0, "adjust", absolute=5), ev(1, "use_up", delta=2)]
+    chk("on-hand before the void", derive.on_hand(log), 3)
+    chk("on-hand after the void", derive.on_hand(log + [vd(1, "e0001")]), 5)
+    chk("voiding a stock_in takes it back out",
+        derive.on_hand([ev(0, "stock_in", delta=4), vd(1, "e0000")]), 0)
+    chk("a void naming nothing is harmless",
+        derive.on_hand(log + [vd(1, "nope")]), 3)
+    # the log's age is a fact about the raw log
+    chk("a void does not shorten the span the rate is measured over",
+        derive.rate([ev(0, "use_up", delta=1, days_ago=9)] * 0 + base + [vd(1, "e0050")],
+                    prod, NOW)["rate_window_days"], 11.0)
+
+    # compliance: a voided scan is neither scanned nor expected
+    cyc = [ev(0, "reconcile", absolute=10, days_ago=9),
+           ev(1, "use_up", delta=3, days_ago=8),
+           ev(2, "use_up", delta=4, days_ago=7),
+           ev(3, "reconcile", absolute=6, days_ago=1)]
+    chk("compliance before the void", derive.compliance(cyc)["scanned_units"], 7)
+    after = derive.compliance(cyc + [vd(1, "e0002")])
+    chk("  the voided scan is no longer scanned", after["scanned_units"], 3)
+    chk("  and its units show as unscanned drift", after["unscanned_units"], 1)
+
+
+async def test_void_coordinator():
+    global OK
+    hass = _Hass()
+    st = PantryStore(hass)
+    m = PantryManager(hass, st)
+    m.add_sensor_entities = lambda ents: None
+    m.sensor_factory = _Ent
+    gum = mk("0002200011691")
+    multi = mk("0002200011692")
+    st.products["gum"] = ProductRecord(product_id="gum", name="Gum",
+                                       unit_noun="pack", threshold_days=10)
+    st.barcodes[gum] = BarcodeRecord(code=gum, product_id="gum", units=1)
+    st.barcodes[multi] = BarcodeRecord(code=multi, product_id="gum", units=8)
+
+    await m.async_set_count("gum", 5)
+    r = await m.async_scan(multi, "use_up")
+    chk("scan returns its event id", bool(r["event_id"]), True)
+    chk("the mis-scan took 8 off", r["state"]["on_hand"], -3)
+    st1 = await m.async_void_event(r["event_id"])
+    chk("undo puts on-hand back", st1["on_hand"], 5)
+    evs = st.events_for("gum")
+    chk("  the log kept the scan AND the void (append-only)",
+        [e.event_type for e in evs], ["adjust", "use_up", "void"])
+    chk("  the void names the scan", evs[-1].voids_event_id, r["event_id"])
+    chk("  and the 8 is in no rate", derive.rate(evs, st.products["gum"],
+        datetime.fromisoformat(evs[-1].timestamp))["rate_sample_size"], 0)
+
+    try:
+        await m.async_void_event(r["event_id"]); chk("double void refused", False, True)
+    except PantryError: OK += 1
+    try:
+        await m.async_void_event(evs[-1].event_id); chk("voiding a void refused", False, True)
+    except PantryError: OK += 1
+    try:
+        await m.async_void_event(evs[0].event_id); chk("voiding a count refused", False, True)
+    except PantryError: OK += 1
+    try:
+        await m.async_void_event("nope"); chk("unknown event refused", False, True)
+    except PantryError: OK += 1
+
+    # a stock_in can be undone too, and does NOT mark the list item purchased
+    # on the way (the void is not an arrival)
+    marked = []
+    async def _mp(pid): marked.append(pid)
+    m._mark_purchased = _mp
+    r2 = await m.async_scan(gum, "stock_in")
+    n_marked = len(marked)
+    s2 = await m.async_void_event(r2["event_id"])
+    chk("a stock_in is undone", s2["on_hand"], 5)
+    chk("  and the void marks nothing purchased", len(marked), n_marked)
+
+    # too late: the window has passed
+    r3 = await m.async_scan(gum, "use_up")
+    _CLOCK["t"] += timedelta(seconds=const.VOID_WINDOW_SECONDS + 5)
+    try:
+        await m.async_void_event(r3["event_id"]); chk("late void refused", False, True)
+    except PantryError: OK += 1
+    chk("  and on-hand is untouched", m.state_for("gum")["on_hand"], 4)
+
+    # a first-ever use_up writes a seed; the void takes the seed with it
+    other = mk("0001234567111")
+    r4 = await m.async_scan(other, "use_up")
+    pid = r4["product_id"]
+    chk("first scan seeded", bool(r4["seed_event_id"]), True)
+    chk("  and landed at 0", r4["state"]["on_hand"], 0)
+    s4 = await m.async_void_event(r4["event_id"])
+    chk("undoing a first scan leaves nothing behind", s4["on_hand"], 0)
+    chk("  seed and scan are both struck",
+        derive.effective(st.events_for(pid)), [])
+    # ...and a real count just before a scan is never swept up as a "seed"
+    r5 = await m.async_scan(gum, "use_up")
+    await m.async_void_event(r5["event_id"])
+    chk("a real checkpoint survives a void",
+        any(e.event_type == "adjust" and e.event_id not in
+            {x.voids_event_id for x in st.events} for e in st.events_for("gum")), True)
+
+    # storage: an old build must still load a store that holds a void, and a
+    # store from before voids loads with the field empty
+    rec = StockEventRecord.from_dict({**evs[-1].as_dict(), "future_field": 1})
+    chk("round-trips a void", rec.voids_event_id, r["event_id"])
+    old = StockEventRecord.from_dict({"event_id": "x", "product_id": "p",
+                                      "event_type": "use_up", "timestamp": "t"})
+    chk("an event from before voids loads", old.voids_event_id, "")
+
+
 async def test_setup():
     hass, entry = _H2(), _E()
     chk("setup_entry returns True", await pi.async_setup_entry(hass, entry), True)
     chk("all services registered", sorted(hass.registered),
         ["attach_barcode", "attach_to_existing", "delete_product",
          "discard_provisional", "evaluate", "list_products", "save_product",
-         "scan", "set_count"])
+         "scan", "set_count", "void_event"])
     # refusable writes need websocket twins: HA's REST endpoint flattens every
     # handler exception to an opaque 500, so the reason only survives over ws
     chk("refusable writes have ws twins",
         {"ws_scan", "ws_set_count", "ws_save_product", "ws_attach_barcode",
          "ws_discard_provisional", "ws_delete_product",
-         "ws_attach_to_existing"} <= set(REGISTERED), True)
+         "ws_attach_to_existing", "ws_void_event"} <= set(REGISTERED), True)
 
 
 # --------------------------------------------------------------------------
@@ -1080,6 +1222,8 @@ def main():
     _test_vocabulary_mirror()
     asyncio.run(test_coordinator())
     asyncio.run(test_purchase_quantity())
+    test_void_derive()
+    asyncio.run(test_void_coordinator())
     asyncio.run(test_setup())
     asyncio.run(test_todo_list_backend())
     asyncio.run(test_store_and_list_settings())

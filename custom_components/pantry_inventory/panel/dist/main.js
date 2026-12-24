@@ -31,6 +31,7 @@ const FORMATS = ["UPC-A", "EAN-13", "EAN-8", "UPC-E"];
 const STOCK_IN = "stock_in";
 const USE_UP = "use_up";
 const REVERT_SECONDS = 45;
+const UNDO_SECONDS = 5; // Undo shows this long after a scan (HA-16); the server allows a little longer
 // One physical package often carries TWO barcodes - a case code and the code on
 // an individual item visible through or beside the carton. Both decode, four
 // seconds apart, and the per-code guard cannot help because the payloads differ.
@@ -361,9 +362,16 @@ class PantryInventoryPanel extends HaPanelBase {
         { label: `${s.name || code} (${n} ${noun}${n === 1 ? "" : "s"})`,
           delta: this._mode === USE_UP ? -n : n,
           code,
-          product_id: res.product_id },
+          product_id: res.product_id,
+          event_id: res.event_id,
+          undoable: true },
         ...this._tally,
       ];
+      const scanId = res.event_id;
+      setTimeout(() => {
+        this._tally = this._tally.map((t) =>
+          t.event_id === scanId ? { ...t, undoable: false } : t);
+      }, UNDO_SECONDS * 1000);
       if (this._mode === STOCK_IN) this._armRevert();
       await this._load();
     } catch (err) {
@@ -398,14 +406,16 @@ class PantryInventoryPanel extends HaPanelBase {
   }
 
   async _undo(entry, index) {
-    // Undo writes a compensating scan rather than deleting the event: the log is
-    // append-only, and a mis-scan is part of the history worth keeping.
+    // Undo VOIDS the scan: a later event that strikes it from on-hand, the rate
+    // and compliance, while the log stays append-only. It used to write an
+    // opposite scan, which counted as consumption twice over (HA-16).
     try {
-      await this._ws("scan", {
-        code: entry.code,
-        direction: entry.delta < 0 ? STOCK_IN : USE_UP,
-      });
-    } catch (e) { /* fall through to the count correction */ }
+      await this._ws("void_event", { event_id: entry.event_id });
+      this._feedback("good", "Scan undone");
+    } catch (err) {
+      this._feedback("bad", err.message || "Could not undo");
+      return;
+    }
     this._tally = this._tally.filter((_, i) => i !== index);
     await this._load();
   }
@@ -498,7 +508,9 @@ class PantryInventoryPanel extends HaPanelBase {
                 <span>${t.label}</span>
                 <span>
                   <span class="pill">${t.delta > 0 ? "+" : ""}${t.delta}</span>
-                  <button class="sec sm" @click=${() => this._undo(t, i)}>Undo</button>
+                  ${t.undoable
+                    ? html`<button class="sec sm" @click=${() => this._undo(t, i)}>Undo</button>`
+                    : ""}
                 </span>
               </div>`
             )}

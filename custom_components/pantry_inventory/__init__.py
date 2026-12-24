@@ -87,6 +87,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             call.data.get("source", "service"))
 
     @_as_service_error
+    async def handle_void_event(call: ServiceCall):
+        return await manager.async_void_event(
+            call.data["event_id"], call.data.get("source", "service"))
+
+    @_as_service_error
     async def handle_save_product(call: ServiceCall):
         return await manager.async_save_product(dict(call.data))
 
@@ -133,6 +138,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             vol.Required("product_id"): cv.string,
             vol.Required("units"): vol.Coerce(int),
             vol.Optional("event_type"): vol.In([EVENT_ADJUST, EVENT_RECONCILE]),
+            vol.Optional("source"): cv.string,
+        }),
+        supports_response=SupportsResponse.OPTIONAL)
+
+    hass.services.async_register(
+        DOMAIN, "void_event", handle_void_event,
+        schema=vol.Schema({
+            vol.Required("event_id"): cv.string,
             vol.Optional("source"): cv.string,
         }),
         supports_response=SupportsResponse.OPTIONAL)
@@ -208,7 +221,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         async_remove_panel(hass)
-        for svc in ("scan", "set_count", "save_product", "attach_barcode",
+        for svc in ("scan", "set_count", "void_event", "save_product", "attach_barcode",
                     "list_products", "evaluate", "discard_provisional",
                     "delete_product", "attach_to_existing"):
             hass.services.async_remove(DOMAIN, svc)
