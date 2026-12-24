@@ -18,6 +18,22 @@ scan:
       selector:
         text:
 
+void_event:
+  name: Void event
+  description: >-
+    Strike one recent stock_in or use_up scan, as the panel's Undo does. Appends
+    a void event (nothing is deleted); the struck scan then counts nowhere:
+    not in on-hand, the rate or compliance. Refused after about a minute, for
+    an event already voided, and for count corrections.
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    source:
+      selector:
+        text:
+
 set_count:
   name: Set count
   description: >-

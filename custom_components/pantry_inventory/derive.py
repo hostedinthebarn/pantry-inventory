@@ -13,6 +13,7 @@ from .const import (
     EVENT_RECONCILE,
     EVENT_STOCK_IN,
     EVENT_USE_UP,
+    EVENT_VOID,
     RATE_MIN_DAYS,
     RATE_MIN_EVENTS,
     RATE_SOURCE_ESTIMATED,
@@ -32,6 +33,18 @@ def in_order(events: list) -> list:
     return sorted(events, key=lambda e: (e.timestamp, e.event_id))
 
 
+def effective(events: list) -> list:
+    """The log with every void, and every event a void strikes, taken out.
+
+    The log itself stays append-only; a void is a later event that says "that
+    one did not happen". Everything derived (on-hand, rate, compliance) reads
+    through this, so a struck scan counts nowhere (HA-16).
+    """
+    struck = {e.voids_event_id for e in events if e.event_type == EVENT_VOID}
+    return [e for e in events
+            if e.event_type != EVENT_VOID and e.event_id not in struck]
+
+
 def signed(event) -> int:
     if event.event_type == EVENT_STOCK_IN:
         return abs(event.units_delta)
@@ -48,7 +61,7 @@ def on_hand(events: list) -> int:
     the first thing worth catching (#0314). The card clamps for display only.
     """
     total = 0
-    for e in in_order(events):
+    for e in in_order(effective(events)):
         if e.event_type in CHECKPOINT_EVENTS:
             total = e.units_absolute          # an observed count
         else:
@@ -68,9 +81,13 @@ def rate(events: list, product, now: datetime) -> dict:
     read as one every two days (2026-09-13, Premier caramel).
     """
     cutoff = now - timedelta(days=RATE_WINDOW_DAYS)
-    used = [e for e in events if e.event_type == EVENT_USE_UP and _ts(e) >= cutoff]
+    used = [e for e in effective(events)
+            if e.event_type == EVENT_USE_UP and _ts(e) >= cutoff]
     n = len(used)
-    first = min((_ts(e) for e in events), default=None)
+    # The RAW log, voids and all: how long the log has been running is a fact
+    # about the log, not about which scans were mistakes.
+    first = min((_ts(e) for e in events if e.event_type != EVENT_VOID),
+                default=None)
     span_days = (now - first).total_seconds() / 86400 if first else 0.0
 
     if n >= RATE_MIN_EVENTS and span_days >= RATE_MIN_DAYS:
@@ -111,7 +128,7 @@ def _segments(events: list) -> list[dict]:
     out: list[dict] = []
     start = None
     expected = scanned = stocked = 0
-    for e in in_order(events):
+    for e in in_order(effective(events)):
         if e.event_type in CHECKPOINT_EVENTS:
             if start is not None:
                 out.append({"start": start, "end": e,

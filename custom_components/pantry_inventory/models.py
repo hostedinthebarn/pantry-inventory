@@ -117,6 +117,7 @@ class StockEventRecord:
     units_absolute: int = 0     # adjust / reconcile - the OBSERVED count
     source: str = "panel"       # panel | service | assist
     raw_code: str = ""          # exactly what the decoder returned; forensic
+    voids_event_id: str = ""    # set only on a `void` event: the event it strikes
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -128,4 +129,5 @@ class StockEventRecord:
         p.setdefault("units_absolute", 0)
         p.setdefault("source", "panel")
         p.setdefault("raw_code", "")
+        p.setdefault("voids_event_id", "")
         return cls(**p)
