@@ -38,7 +38,9 @@ jobs:
           uv audit --frozen \
             --ignore-until-fixed PYSEC-2026-4403 \
             --ignore-until-fixed PYSEC-2026-4405 \
-            --ignore-until-fixed PYSEC-2026-4406   # orjson 3.11.9, by way of Home Assistant; test environment only
+            --ignore-until-fixed PYSEC-2026-4406 \
+            --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
+          # orjson 3.11.9 (the first three) and Pillow 13.0.0, by way of Home Assistant; test environment only
 
   hassfest:
     runs-on: ubuntu-latest
