@@ -1024,6 +1024,22 @@ async def test_void_coordinator():
     chk("undoing a first scan leaves nothing behind", s4["on_hand"], 0)
     chk("  seed and scan are both struck",
         derive.effective(st.events_for(pid)), [])
+    # ...so the product is back to having no history at all
+    chk("  no history: not below threshold, reason is no events",
+        (s4["below_threshold"], s4["unknown_reason"]),
+        (False, const.REASON_NO_EVENTS))
+    r4b = await m.async_scan(other, "use_up")
+    chk("the next first scan seeds again, landing at 0 and not -1",
+        r4b["state"]["on_hand"], 0)
+    # a par product whose only scan was undone is not pushed to the list
+    st.products["par"] = ProductRecord(product_id="par", name="Par thing",
+                                       policy="par", threshold_units=1)
+    parc = mk("0001234567222")
+    st.barcodes[parc] = BarcodeRecord(code=parc, product_id="par", units=1)
+    rp = await m.async_scan(parc, "stock_in")
+    sp = await m.async_void_event(rp["event_id"])
+    chk("undoing a par product's only scan does not flag it",
+        sp["below_threshold"], False)
     # ...and a real count just before a scan is never swept up as a "seed"
     r5 = await m.async_scan(gum, "use_up")
     await m.async_void_event(r5["event_id"])

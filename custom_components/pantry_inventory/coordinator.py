@@ -89,9 +89,12 @@ class PantryManager:
             return {}
         now = now or dt_util.now()
         events = self.store.events_for(product_id)
+        # A product whose every scan was undone has no history: an undone first
+        # scan must not leave a par product looking empty and on the list (HA-16).
+        has_events = bool(derive.effective(events))
         units = derive.on_hand(events)
         r = derive.rate(events, p, now)
-        d = derive.days_of_supply(units, r["rate"], r["rate_source"], bool(events))
+        d = derive.days_of_supply(units, r["rate"], r["rate_source"], has_events)
         c = derive.compliance(events)
         return {
             "product_id": p.product_id,
@@ -108,7 +111,7 @@ class PantryManager:
             # and the card all read this, so a policy can never mean one thing to
             # the pusher and another to the display.
             "below_threshold": self._below_threshold(
-                p, units, d["days_of_supply"], bool(events)),
+                p, units, d["days_of_supply"], has_events),
             "default_store": p.default_store,
             "push_armed": p.push_armed,
             "barcodes": {b.code: b.units for b in self.store.barcodes.values()
@@ -223,7 +226,10 @@ class PantryManager:
         # a first use_up always lands on-hand at exactly 0, never negative,
         # whether the code is a bottle or a case.
         seed_id = ""
-        if direction == EVENT_USE_UP and not self.store.events_for(bc.product_id):
+        # Undone scans don't count as history (HA-16): undo a mistaken first scan
+        # and the next use_up is the first one again, so it seeds again.
+        if direction == EVENT_USE_UP and not derive.effective(
+                self.store.events_for(bc.product_id)):
             seed_id = await self._append_event(
                 bc.product_id, EVENT_ADJUST,
                 absolute=max(SEED_UNITS, bc.units), source=SOURCE_SEED,

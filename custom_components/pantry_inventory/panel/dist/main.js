@@ -405,7 +405,7 @@ class PantryInventoryPanel extends HaPanelBase {
     }
   }
 
-  async _undo(entry, index) {
+  async _undo(entry) {
     // Undo VOIDS the scan: a later event that strikes it from on-hand, the rate
     // and compliance, while the log stays append-only. It used to write an
     // opposite scan, which counted as consumption twice over (HA-16).
@@ -416,7 +416,11 @@ class PantryInventoryPanel extends HaPanelBase {
       this._feedback("bad", err.message || "Could not undo");
       return;
     }
-    this._tally = this._tally.filter((_, i) => i !== index);
+    // By event, not by row: another scan may have moved the rows meanwhile.
+    this._tally = this._tally.filter((t) => t.event_id !== entry.event_id);
+    // The undone scan must not make the right code look like a second read of
+    // the same package (_shouldSuppress), so the correct one can follow at once.
+    this._accepted.delete(entry.product_id);
     await this._load();
   }
 
@@ -504,12 +508,12 @@ class PantryInventoryPanel extends HaPanelBase {
         ? html`<div class="card">
             <h2>This session</h2>
             ${this._tally.map(
-              (t, i) => html`<div class="tallyrow">
+              (t) => html`<div class="tallyrow">
                 <span>${t.label}</span>
                 <span>
                   <span class="pill">${t.delta > 0 ? "+" : ""}${t.delta}</span>
                   ${t.undoable
-                    ? html`<button class="sec sm" @click=${() => this._undo(t, i)}>Undo</button>`
+                    ? html`<button class="sec sm" @click=${() => this._undo(t)}>Undo</button>`
                     : ""}
                 </span>
               </div>`

@@ -1,7 +1,7 @@
 """Constants for Pantry Inventory."""
 
 DOMAIN = "pantry_inventory"
-VERSION = "0.3.0"   # edit form on the product cards
+VERSION = "0.4.0"   # Undo voids the scan (HA-16)
 
 STORAGE_KEY = f"{DOMAIN}.storage"
 STORAGE_VERSION_MAJOR = 1
