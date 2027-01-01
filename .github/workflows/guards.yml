@@ -191,18 +191,20 @@ jobs:
         run: npm audit --audit-level=high   # reads the lockfile, no npm ci. Covers dev deps too.
       - if: steps.cfg.outputs.run == 'true' && env.STACK == 'python'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      # The lockfile, exported with hashes, checked by pip-audit without installing anything (dev deps included).
+        with: { version: 0.13.5 }   # pinned: `uv audit` is still experimental. Only its exit code is used.
+      # uv's own audit: reads uv.lock and installs nothing, dev dependencies included. It replaced pip-audit on 2027-01-01
+      # (GEN-549: the same findings). An advisory with no fix yet goes here as --ignore-until-fixed, so it can't block every
+      # PR, and the check fails again by itself once a fix is out.
+      # orjson 3.11.9 (the first three) and Pillow 13.0.0 come in by way of Home Assistant; test environment only.
       - if: steps.cfg.outputs.run == 'true' && env.STACK == 'python'
         run: |
-          uv export --frozen --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt"
-          # orjson 3.11.9 (by way of Home Assistant, test environment only) has no fix yet. pip-audit can't say
-          # "until fixed", but ci.yml's uv audit does: it fails once a fix is out. Drop these three then.
-          # Pillow 13.0.0, the same way in, has no fix yet either (published 2026-12-22). Approved by Gary for 30 days:
-          # after 2027-01-23 this fails again, and ci.yml fails sooner if a fix comes out.
-          pillow=""; [ "$(date -u +%F)" \> 2027-01-23 ] || pillow="--ignore-vuln CVE-2026-137940"
+          # Pillow: approved by Gary for 30 days, so after 2027-01-23 this fails again even without a fix.
+          pillow=""; [ "$(date -u +%F)" \> 2027-01-23 ] || pillow="--ignore-until-fixed GHSA-rr9w-vmjp-9cg9"
           # shellcheck disable=SC2086
-          uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/req.txt" --disable-pip --require-hashes --progress-spinner off \
-            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 $pillow
+          uv audit --frozen \
+            --ignore-until-fixed PYSEC-2026-4403 \
+            --ignore-until-fixed PYSEC-2026-4405 \
+            --ignore-until-fixed PYSEC-2026-4406 $pillow
 
   lint:
     name: Lint
